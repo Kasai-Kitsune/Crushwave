@@ -2,27 +2,32 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="theme-color" content="#1a0b2e" />
 <title>CRUSH//WAVE — mini studio bit crusher</title>
 
 <!-- ============ BIT CRUSHER + RECORDER WORKLET (loaded as a Blob) ============ -->
 <script id="worklet-src" type="text/js-worklet">
 class BitCrusherProcessor extends AudioWorkletProcessor {
-  static get parameterDescriptors() {
-    return [
-      { name: 'bits',     defaultValue: 16, minValue: 1,     maxValue: 16, automationRate: 'k-rate' },
-      { name: 'normFreq', defaultValue: 1,  minValue: 0.001, maxValue: 1,  automationRate: 'k-rate' }
-    ];
+  constructor() {
+    super();
+    this.phase = []; this.hold = [];
+    this.bits = 16; this.nf = 1;      // knob values from the page
+    this.cBits = 16; this.cNf = 1;    // smoothed values actually used
+    // messages, not AudioParams: k-rate params are unreliable across engines
+    this.port.onmessage = (e) => {
+      if (typeof e.data.bits === 'number') this.bits = e.data.bits;
+      if (typeof e.data.nf   === 'number') this.nf   = e.data.nf;
+    };
   }
-  constructor() { super(); this.phase = []; this.hold = []; }
   process(inputs, outputs) {
     const input = inputs[0], output = outputs[0];
     if (!input || input.length === 0) return true;
-    const bits = this._b, nf = this._n;
-    // params fallback (k-rate values are passed via message for stability)
-    const levels = Math.pow(2, this.__bits ?? 16) - 1;
-    const nfreq = this.__nf ?? 1;
+    // glide to the new setting, so moving the knobs does not click
+    this.cBits += (this.bits - this.cBits) * 0.08;
+    this.cNf   += (this.nf   - this.cNf)   * 0.08;
+    const levels = Math.pow(2, this.cBits) - 1;
+    const nfreq = this.cNf;
     for (let ch = 0; ch < output.length; ch++) {
       const inp = input[ch] || input[0];
       const out = output[ch];
@@ -42,16 +47,7 @@ class BitCrusherProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-// use messages to update params reliably across browsers
-BitCrusherProcessor.prototype.__bits = 16;
-BitCrusherProcessor.prototype.__nf = 1;
-class BitCrusherProcessorMsg extends BitCrusherProcessor {
-  constructor() { super(); this.port.onmessage = (e) => {
-    if (e.data.bits !== undefined) this.__bits = e.data.bits;
-    if (e.data.nf   !== undefined) this.__nf   = e.data.nf;
-  }; }
-}
-registerProcessor('bitcrusher', BitCrusherProcessorMsg);
+registerProcessor('bitcrusher', BitCrusherProcessor);
 </script>
 
 <style>
@@ -133,6 +129,7 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   canvas{ display:block; width:100%; touch-action:none; }
   #scope{ height:70px; }
   #eq{ height:210px; }
+  #eq:focus-visible{ outline:2px solid var(--cyan); outline-offset:-2px; }
   .screenhint{ position:absolute; left:8px; bottom:6px; font-size:10px; letter-spacing:2px;
     color:var(--phos); text-shadow:0 0 6px var(--phos); opacity:.75; pointer-events:none; z-index:3; }
 
@@ -170,8 +167,8 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   @keyframes pulse{ 50%{ box-shadow:0 0 4px #ff5a7a } }
   .btn[disabled]{ opacity:.4; pointer-events:none; }
 
-  .drop{ border:1.5px dashed var(--cyan); border-radius:10px; padding:14px; text-align:center;
-    color:var(--cyan); font-size:12px; letter-spacing:1px; cursor:pointer; background:rgba(37,244,238,.05);
+  .drop{ border:1.5px dashed var(--cyan); border-radius:10px; padding:34px 16px; text-align:center;
+    color:var(--cyan); font-size:13px; letter-spacing:1px; cursor:pointer; background:rgba(37,244,238,.05);
     text-shadow:0 0 6px var(--cyan); }
   .drop.hot{ background:rgba(255,79,216,.14); border-color:var(--pink); color:var(--pink); text-shadow:0 0 6px var(--pink); }
   .fname{ font-size:11px; color:var(--phos); text-shadow:0 0 6px var(--phos); margin-top:8px; word-break:break-all; min-height:14px; }
@@ -222,6 +219,18 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   /* reset button */
   .btn.mini{ padding:7px 12px; font-size:12px; }
 
+  /* ===== input meter ===== */
+  .meterrow{ display:flex; align-items:center; gap:8px; margin-top:10px; }
+  #meter{ height:12px; flex:1; border-radius:4px; background:#08130f;
+    border:1px solid rgba(56,255,179,.35); display:block; width:100%; }
+  .clip{ font-size:10px; letter-spacing:2px; padding:2px 6px; border-radius:5px; flex:0 0 auto;
+    border:1px solid rgba(255,90,122,.3); color:rgba(255,90,122,.4); }
+  .clip.on{ color:#fff; background:#ff2d55; border-color:#ff2d55; box-shadow:0 0 12px #ff2d55; }
+
+  /* ===== waveform ===== */
+  #wave{ height:54px; width:100%; display:block; margin-top:10px; border-radius:8px;
+    background:#08130f; border:1px solid rgba(56,255,179,.3); }
+
   /* ===== power overlay ===== */
   #power{ position:fixed; inset:0; z-index:200; display:flex; flex-direction:column;
     align-items:center; justify-content:center; gap:16px; cursor:pointer;
@@ -251,11 +260,11 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
     <h2><span class="dot"></span>SPECTRAL NODE — DRAG THE HUMP<button class="info h2info" data-info="eq">i</button></h2>
     <div class="screen">
       <canvas id="scope"></canvas>
-      <canvas id="eq"></canvas>
-      <div class="screenhint">← FREQ →  ·  ↕ GAIN  ·  WIDTH = Q</div>
+      <canvas id="eq" tabindex="0" aria-label="Spectral node. Arrow keys move frequency and gain, shift for fine steps"></canvas>
+      <div class="screenhint">← FREQ →  ·  ↕ GAIN  ·  WIDTH = Q  ·  TAP TWICE = RESET</div>
     </div>
     <div class="ctl" style="margin-top:12px">
-      <label><span class="lbl"><span class="name">Q / WIDTH</span><button class="info" data-info="q">i</button></span><input class="num" id="qNum" /></label>
+      <label><span class="lbl"><span class="name">Q / WIDTH</span><button class="info" data-info="q">i</button></span><input class="num" type="number" inputmode="decimal" id="qNum" /></label>
       <input type="range" id="qRng" min="0.2" max="12" step="0.1" value="1.2" />
     </div>
     <div class="row" style="margin-top:12px">
@@ -267,9 +276,14 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   <!-- SOURCE -->
   <div class="panel">
     <h2><span class="dot"></span>SOURCE — BRING YOUR OWN FILE<button class="info h2info" data-info="source">i</button></h2>
-    <div class="drop" id="drop">DROP AUDIO HERE · OR TAP TO CHOOSE (wav / mp3 / m4a / ogg)</div>
+    <div class="drop" id="drop">DROP AUDIO ANYWHERE ON THE PAGE · OR TAP HERE TO CHOOSE (wav / mp3 / m4a / ogg)</div>
     <input type="file" id="file" accept="audio/*" class="hidden" />
     <div class="fname" id="fname"></div>
+    <canvas id="wave" aria-label="Waveform of the loaded file"></canvas>
+    <div class="meterrow">
+      <canvas id="meter" aria-label="Input level"></canvas>
+      <span class="clip" id="clip">CLIP</span>
+    </div>
     <div class="seek">
       <input type="range" id="seek" min="0" max="1000" step="1" value="0" disabled />
       <span class="time" id="time">0:00 / 0:00</span>
@@ -285,18 +299,22 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   <div class="panel">
     <h2><span class="dot"></span>THE CRUSHER<button class="info h2info" data-info="crusher">i</button></h2>
     <div class="faders">
-      <div class="ctl"><label><span class="lbl"><span class="name">BIT DEPTH</span><button class="info" data-info="bits">i</button></span><input class="num" id="bitsNum"/></label>
+      <div class="ctl"><label><span class="lbl"><span class="name">BIT DEPTH</span><button class="info" data-info="bits">i</button></span><input class="num" type="number" inputmode="decimal" id="bitsNum"/></label>
         <input type="range" id="bitsRng" min="1" max="16" step="0.1" value="16" /></div>
-      <div class="ctl"><label><span class="lbl"><span class="name">SAMPLE RATE ↓</span><button class="info" data-info="sr">i</button></span><input class="num" id="srNum"/></label>
+      <div class="ctl"><label><span class="lbl"><span class="name">SAMPLE RATE ↓</span><button class="info" data-info="sr">i</button></span><input class="num" type="number" inputmode="decimal" id="srNum"/></label>
         <input type="range" id="srRng" min="0" max="100" step="0.5" value="0" /></div>
-      <div class="ctl"><label><span class="lbl"><span class="name">DRIVE (dB)</span><button class="info" data-info="drive">i</button></span><input class="num" id="drvNum"/></label>
+      <div class="ctl"><label><span class="lbl"><span class="name">DRIVE (dB)</span><button class="info" data-info="drive">i</button></span><input class="num" type="number" inputmode="decimal" id="drvNum"/></label>
         <input type="range" id="drvRng" min="0" max="24" step="0.1" value="0" /></div>
-      <div class="ctl"><label><span class="lbl"><span class="name">TONE (Hz)</span><button class="info" data-info="tone">i</button></span><input class="num" id="toneNum"/></label>
+      <div class="ctl"><label><span class="lbl"><span class="name">TONE (Hz)</span><button class="info" data-info="tone">i</button></span><input class="num" type="number" inputmode="decimal" id="toneNum"/></label>
         <input type="range" id="toneRng" min="200" max="20000" step="1" value="20000" /></div>
-      <div class="ctl"><label><span class="lbl"><span class="name">DRY / WET</span><button class="info" data-info="mix">i</button></span><input class="num" id="mixNum"/></label>
+      <div class="ctl"><label><span class="lbl"><span class="name">DRY / WET</span><button class="info" data-info="mix">i</button></span><input class="num" type="number" inputmode="decimal" id="mixNum"/></label>
         <input type="range" id="mixRng" min="0" max="100" step="1" value="100" /></div>
-      <div class="ctl"><label><span class="lbl"><span class="name">OUTPUT (dB)</span><button class="info" data-info="output">i</button></span><input class="num" id="outNum"/></label>
+      <div class="ctl"><label><span class="lbl"><span class="name">OUTPUT (dB)</span><button class="info" data-info="output">i</button></span><input class="num" type="number" inputmode="decimal" id="outNum"/></label>
         <input type="range" id="outRng" min="-24" max="6" step="0.1" value="0" /></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn" id="bypass" title="Bypass the effect (B)">BYPASS</button>
+      <button class="btn" id="rand" title="Random settings (N)">🎲 RANDOMIZE</button>
     </div>
   </div>
 
@@ -308,9 +326,10 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
       <span class="time" id="recTime">00:00</span>
       <a id="dl" class="btn dl hidden" download="crushwave.wav">⬇ DOWNLOAD .WAV</a>
     </div>
-    <div class="foot">records the processed output · soft-clip limiter protects your ears</div>
+    <div class="foot">records the processed output · soft-clip saturator protects your ears</div>
   </div>
 
+  <div class="foot">SPACE play · B bypass · R record · L loop · M mic · N randomise</div>
   <div class="foot">CRUSH//WAVE · self-contained · web audio api + audioworklet</div>
 </div>
 
@@ -330,8 +349,9 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   const $ = (id)=>document.getElementById(id);
   const power=$('power');
   let ctx, inputGain, driveGain, driveShaper, eq, crusher, tone, wetGain, dryGain, mixBus,
-      outputGain, safety, analyser, recorder, zeroGain, usingWorklet=false;
+      outputGain, safetyIn, safety, analyser, meterAnalyser, recorder, zeroGain, usingWorklet=false;
   const crusherState={ bits:16, nf:1 };
+  const DRIVE_K=2.2, SAFE_K=1.5;
 
   // ---------- helpers ----------
   const dbToGain = db => Math.pow(10, db/20);
@@ -339,6 +359,11 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   const fmtTime=s=>{ s=Math.max(0,s|0); return (s/60|0)+':'+String(s%60).padStart(2,'0'); };
   function makeTanhCurve(k){ const n=1024,c=new Float32Array(n),d=Math.tanh(k);
     for(let i=0;i<n;i++){ const x=i/(n-1)*2-1; c[i]=Math.tanh(k*x)/d; } return c; }
+  // A tanh curve normalised to full scale has a slope of k/tanh(k) at zero, so a
+  // "0 dB" setting would really add about +7 dB. Scale the input by tanh(k)/k
+  // instead: 0 dB is then flat, and only the peaks bend over.
+  const NORM = k => Math.tanh(k)/k;
+  let bypassOn=false, lastRecUrl=null, wavePeaks=null, powered=false;
 
   // ---------- build audio graph ----------
   async function initAudio(){
@@ -346,16 +371,19 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
 
     inputGain  = ctx.createGain();
     driveGain  = ctx.createGain();
-    driveShaper= ctx.createWaveShaper(); driveShaper.curve=makeTanhCurve(2.2);
+    driveShaper= ctx.createWaveShaper(); driveShaper.curve=makeTanhCurve(DRIVE_K); driveShaper.oversample='4x';
     eq         = ctx.createBiquadFilter(); eq.type='peaking'; eq.frequency.value=1200; eq.gain.value=0; eq.Q.value=1.2;
     tone       = ctx.createBiquadFilter(); tone.type='lowpass'; tone.frequency.value=20000; tone.Q.value=0.7;
     wetGain    = ctx.createGain(); wetGain.gain.value=1;
     dryGain    = ctx.createGain(); dryGain.gain.value=0;
     mixBus     = ctx.createGain();
     outputGain = ctx.createGain(); outputGain.gain.value=1;
-    safety     = ctx.createWaveShaper(); safety.curve=makeTanhCurve(1.5);
+    safetyIn   = ctx.createGain(); safetyIn.gain.value=NORM(SAFE_K);
+    safety     = ctx.createWaveShaper(); safety.curve=makeTanhCurve(SAFE_K); safety.oversample='4x';
     analyser   = ctx.createAnalyser(); analyser.fftSize=2048;
+    meterAnalyser = ctx.createAnalyser(); meterAnalyser.fftSize=1024;
     zeroGain   = ctx.createGain(); zeroGain.gain.value=0;
+    MAXREC     = Math.round(ctx.sampleRate*60*5);   // 5 minute safety cap
 
     // crusher: AudioWorklet if available, else ScriptProcessor fallback
     if(ctx.audioWorklet){
@@ -369,10 +397,13 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
     }
     if(!usingWorklet){
       crusher=ctx.createScriptProcessor(1024,2,2);
-      const ph=[1,1], hold=[0,0];
+      const ph=[1,1], hold=[0,0], sm={bits:16,nf:1};
       crusher.onaudioprocess=(e)=>{
         const inB=e.inputBuffer, outB=e.outputBuffer;
-        const levels=Math.pow(2,crusherState.bits)-1, nf=crusherState.nf;
+        // same glide as the worklet, so knob moves do not click
+        sm.bits += (crusherState.bits - sm.bits)*0.08;
+        sm.nf   += (crusherState.nf   - sm.nf)  *0.08;
+        const levels=Math.pow(2,sm.bits)-1, nf=sm.nf;
         for(let ch=0; ch<outB.numberOfChannels; ch++){
           const inp=inB.getChannelData(Math.min(ch,inB.numberOfChannels-1));
           const out=outB.getChannelData(ch);
@@ -393,18 +424,22 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
       if(!recording) return;
       const l=e.inputBuffer.getChannelData(0);
       const r=e.inputBuffer.numberOfChannels>1?e.inputBuffer.getChannelData(1):l;
-      recL.push(new Float32Array(l)); recR.push(new Float32Array(r)); recLen+=l.length;
+      const room=Math.max(0, MAXREC-recLen), take=Math.min(l.length, room);
+      if(take>0){ recL.push(new Float32Array(l.subarray(0,take)));
+                  recR.push(new Float32Array(r.subarray(0,take))); recLen+=take; }
+      if(recLen>=MAXREC) stopRec();   // stop before memory runs away
     };
 
     // wiring: WET path
     inputGain.connect(driveGain); driveGain.connect(driveShaper); driveShaper.connect(eq);
     eq.connect(crusher); crusher.connect(tone); tone.connect(wetGain); wetGain.connect(mixBus);
-    // DRY path
+    // DRY path (this is also the bypass path)
     inputGain.connect(dryGain); dryGain.connect(mixBus);
-    // OUTPUT
-    mixBus.connect(outputGain); outputGain.connect(safety);
+    // OUTPUT: the safety stage soft-clips, so a hot fader cannot clip the DAC
+    mixBus.connect(outputGain); outputGain.connect(safetyIn); safetyIn.connect(safety);
     safety.connect(analyser); analyser.connect(ctx.destination);
-    // recorder tap kept alive via zeroGain->destination
+    // input meter and recorder tap, kept alive through the silent gain to destination
+    inputGain.connect(meterAnalyser); meterAnalyser.connect(zeroGain);
     safety.connect(recorder); recorder.connect(zeroGain); zeroGain.connect(ctx.destination);
 
     applyAllControls();
@@ -412,12 +447,15 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   }
 
   // ---------- controls binding ----------
+  const setters={};
   function bindPair(rngId,numId,fmt,onChange){
     const rng=$(rngId), num=$(numId);
-    const set=(v,fromNum)=>{ v=clamp(parseFloat(v)||0, parseFloat(rng.min), parseFloat(rng.max));
-      if(!fromNum) num.value=fmt(v); rng.value=v; onChange(v); };
-    rng.addEventListener('input',()=>set(rng.value,false));
-    num.addEventListener('change',()=>set(num.value,false));
+    const set=(v)=>{ const n=parseFloat(v);
+      if(!isFinite(n)){ num.value=fmt(parseFloat(rng.value)); return; } // typing junk keeps the old value
+      v=clamp(n, parseFloat(rng.min), parseFloat(rng.max));
+      num.value=fmt(v); rng.value=v; onChange(v); saveSoon(); };
+    rng.addEventListener('input',()=>set(rng.value));
+    num.addEventListener('change',()=>set(num.value));
     num.value=fmt(parseFloat(rng.value)); onChange(parseFloat(rng.value));
     return set;
   }
@@ -429,35 +467,103 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
     if(!ctx) return;
     setCrusherBits(parseFloat($('bitsRng').value));
     const p=parseFloat($('srRng').value); setCrusherNf(Math.pow(2,-(p/100)*6));
-    driveGain.gain.value=dbToGain(parseFloat($('drvRng').value));
+    driveGain.gain.value=dbToGain(parseFloat($('drvRng').value))*NORM(DRIVE_K);
     tone.frequency.value=parseFloat($('toneRng').value);
-    const t=parseFloat($('mixRng').value)/100; wetGain.gain.value=Math.sin(t*Math.PI/2); dryGain.gain.value=Math.cos(t*Math.PI/2);
+    applyMix();
     outputGain.gain.value=dbToGain(parseFloat($('outRng').value));
     eq.Q.value=parseFloat($('qRng').value);
   }
 
-  function wireControls(){
-    bindPair('bitsRng','bitsNum', v=>v.toFixed(1), v=>setCrusherBits(v));
-    bindPair('srRng','srNum', v=>v.toFixed(0)+'%', v=>setCrusherNf(Math.pow(2,-(v/100)*6)));
-    bindPair('drvRng','drvNum', v=>v.toFixed(1), v=>{ if(driveGain) driveGain.gain.value=dbToGain(v); });
-    bindPair('toneRng','toneNum', v=>Math.round(v)+' Hz', v=>{ if(tone) tone.frequency.value=v; });
-    bindPair('mixRng','mixNum', v=>v.toFixed(0)+'%', v=>{ if(wetGain){ const t=v/100; wetGain.gain.value=Math.sin(t*Math.PI/2); dryGain.gain.value=Math.cos(t*Math.PI/2);} });
-    bindPair('outRng','outNum', v=>v.toFixed(1), v=>{ if(outputGain) outputGain.gain.value=dbToGain(v); });
-    bindPair('qRng','qNum', v=>v.toFixed(1), v=>{ if(eq) eq.Q.value=v; eqDirty=true; });
+  // Equal power is right for unrelated signals. Dry and wet are nearly the same
+  // signal here, so they add: +3 dB in the middle. A linear blend stays flat.
+  function applyMix(){
+    if(!wetGain) return;
+    if(bypassOn){ wetGain.gain.value=0; dryGain.gain.value=1; return; }
+    const t=clamp(parseFloat($('mixRng').value)/100,0,1);
+    wetGain.gain.value=t; dryGain.gain.value=1-t;
+  }
+  function setBypass(on){
+    bypassOn=!!on;
+    const b=$('bypass');
+    b.classList.toggle('on',bypassOn);
+    b.textContent = bypassOn ? 'BYPASS · ON' : 'BYPASS';
+    applyMix(); saveSoon();
   }
 
+  function wireControls(){
+    setters.bits = bindPair('bitsRng','bitsNum', v=>v.toFixed(1), v=>setCrusherBits(v));
+    setters.sr   = bindPair('srRng','srNum',     v=>v.toFixed(0)+'%', v=>setCrusherNf(Math.pow(2,-(v/100)*6)));
+    setters.drv  = bindPair('drvRng','drvNum',   v=>v.toFixed(1), v=>{ if(driveGain) driveGain.gain.value=dbToGain(v)*NORM(DRIVE_K); });
+    setters.tone = bindPair('toneRng','toneNum', v=>Math.round(v)+' Hz', v=>{ if(tone) tone.frequency.value=v; });
+    setters.mix  = bindPair('mixRng','mixNum',   v=>v.toFixed(0)+'%', ()=>applyMix());
+    setters.out  = bindPair('outRng','outNum',   v=>v.toFixed(1), v=>{ if(outputGain) outputGain.gain.value=dbToGain(v); });
+    setters.q    = bindPair('qRng','qNum',       v=>v.toFixed(1), v=>{ if(eq) eq.Q.value=v; });
+  }
+
+  // ---------- settings that survive a reload ----------
+  const STORE='crushwave.settings.v1';
+  let saveT=null;
+  function saveSoon(){ if(saveT) return; saveT=setTimeout(()=>{ saveT=null; saveNow(); },250); }
+  function saveNow(){
+    try{
+      localStorage.setItem(STORE, JSON.stringify({
+        bits:$('bitsRng').value, sr:$('srRng').value, drv:$('drvRng').value,
+        tone:$('toneRng').value, mix:$('mixRng').value, out:$('outRng').value, q:$('qRng').value,
+        eqF:eq?eq.frequency.value:1200, eqG:eq?eq.gain.value:0,
+        loop:loopOn, bypass:bypassOn
+      }));
+    }catch(e){}
+  }
+  function readStore(){ try{ return JSON.parse(localStorage.getItem(STORE)||'null'); }catch(e){ return null; } }
+  function restoreStore(s){                       // put slider values back before wiring
+    if(!s) return;
+    const put=(id,v)=>{ const el=$(id); if(el && v!==undefined && v!==null && v!=='') el.value=v; };
+    put('bitsRng',s.bits); put('srRng',s.sr); put('drvRng',s.drv); put('toneRng',s.tone);
+    put('mixRng',s.mix); put('outRng',s.out); put('qRng',s.q);
+  }
+  function restoreAfter(s){                       // and the parts that need a live graph
+    if(!s) return;
+    if(eq){
+      if(isFinite(s.eqF)) eq.frequency.value=clamp(s.eqF,FMIN,FMAX);
+      if(isFinite(s.eqG)) eq.gain.value=clamp(s.eqG,-GMAX,GMAX);
+    }
+    if(s.loop){ loopOn=true; $('loop').classList.add('on'); }
+    if(s.bypass) setBypass(true);
+  }
+
+  // ---------- randomise ----------
+  function randomize(){
+    if(!setters.bits) return;
+    const r=(a,b)=>a+Math.random()*(b-a);
+    const pick=a=>a[Math.floor(Math.random()*a.length)];
+    setters.bits(Math.round(r(3,12)*10)/10);
+    setters.sr(Math.random()<0.4 ? 0 : Math.round(r(8,70)));
+    setters.drv(r(0,12));
+    setters.tone(pick([20000,20000,12000,8000,4500,2500]));
+    setters.mix(Math.random()<0.5 ? 100 : Math.round(r(40,100)));
+    setters.out(r(-6,3));
+    setters.q(r(0.4,6));
+    if(eq){
+      eq.frequency.value=clamp(Math.exp(r(Math.log(90),Math.log(9000))),FMIN,FMAX);
+      eq.gain.value=r(-9,9);
+    }
+    saveSoon();
+  }
+  $('rand').addEventListener('click',randomize);
+  $('bypass').addEventListener('click',()=>setBypass(!bypassOn));
+
   // ---------- EQ + scope canvas ----------
-  const scope=$('scope'), eqc=$('eq');
-  const sctx=scope.getContext('2d'), ectx=eqc.getContext('2d');
-  let eqDirty=true;
+  const scope=$('scope'), eqc=$('eq'), meter=$('meter'), wave=$('wave'), clipEl=$('clip');
+  const sctx=scope.getContext('2d'), ectx=eqc.getContext('2d'),
+        mctx=meter.getContext('2d'), wctx=wave.getContext('2d');
   const FMIN=30, FMAX=18000, GMAX=18;
   function resize(){
-    for(const c of [scope,eqc]){
+    for(const c of [scope,eqc,meter,wave]){
       const r=c.getBoundingClientRect(), dpr=Math.min(devicePixelRatio||1,2);
-      c.width=r.width*dpr; c.height=r.height*dpr;
+      if(!r.width || !r.height) continue;
+      c.width=Math.round(r.width*dpr); c.height=Math.round(r.height*dpr);
       c.getContext('2d').setTransform(dpr,0,0,dpr,0,0);
     }
-    eqDirty=true;
   }
   window.addEventListener('resize',resize);
 
@@ -466,9 +572,32 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   const yToGain=(y,h)=>clamp((0.5 - y/h)*2*GMAX, -GMAX, GMAX);
   const gainToY=(g,h)=>h*(0.5 - g/(2*GMAX));
 
+  // buffers reused every frame, so the canvas does not make garbage
+  let eqSpec=null, eqFreqs=null, eqMag=null, eqPha=null;
+
   function drawEQ(){
     const w=eqc.clientWidth, h=eqc.clientHeight;
+    if(!w || !h) return;
     ectx.clearRect(0,0,w,h);
+    // --- live spectrum behind the curve ---
+    if(analyser && (!eqSpec || eqSpec.length!==analyser.frequencyBinCount))
+      eqSpec=new Uint8Array(analyser.frequencyBinCount);
+    if(analyser && eqSpec){
+      analyser.getByteFrequencyData(eqSpec);
+      const bins=eqSpec.length, sr=ctx?ctx.sampleRate:48000, nyq=sr/2;
+      ectx.beginPath(); ectx.moveTo(0,h);
+      for(let x=0;x<=w;x+=2){
+        const f=xToFreq(x,w);
+        let bin=Math.round(f/nyq*bins); if(bin>bins-1) bin=bins-1; if(bin<0) bin=0;
+        const v=Math.pow(eqSpec[bin]/255,1.6);
+        ectx.lineTo(x, h-clamp(v,0,1)*h*0.92);
+      }
+      ectx.lineTo(w,h); ectx.closePath();
+      const sg=ectx.createLinearGradient(0,0,0,h);
+      sg.addColorStop(0,'rgba(37,244,238,.30)');
+      sg.addColorStop(1,'rgba(37,244,238,.02)');
+      ectx.fillStyle=sg; ectx.fill();
+    }
     // grid
     ectx.lineWidth=1;
     ectx.strokeStyle='rgba(56,255,179,.16)';
@@ -479,7 +608,10 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
     ectx.beginPath(); ectx.moveTo(0,y0); ectx.lineTo(w,y0); ectx.stroke();
     // response curve
     const N=Math.max(64,Math.floor(w));
-    const freqs=new Float32Array(N), mag=new Float32Array(N), pha=new Float32Array(N);
+    if(!eqFreqs || eqFreqs.length!==N){
+      eqFreqs=new Float32Array(N); eqMag=new Float32Array(N); eqPha=new Float32Array(N);
+    }
+    const freqs=eqFreqs, mag=eqMag, pha=eqPha;
     for(let i=0;i<N;i++) freqs[i]=xToFreq(i/(N-1)*w, w);
     if(eq && eq.getFrequencyResponse) eq.getFrequencyResponse(freqs,mag,pha);
     const grad=ectx.createLinearGradient(0,0,w,0); grad.addColorStop(0,'#25f4ee'); grad.addColorStop(1,'#ff4fd8');
@@ -498,26 +630,89 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
     ectx.fillText(Math.round(eq?eq.frequency.value:0)+' Hz  '+(eq?eq.gain.value:0).toFixed(1)+' dB', 8, 16);
   }
 
+  let scopeBuf=null;
   function drawScope(){
     const w=scope.clientWidth, h=scope.clientHeight;
+    if(!w || !h) return;
     sctx.clearRect(0,0,w,h);
     if(!analyser) return;
-    const n=analyser.fftSize, buf=new Uint8Array(n); analyser.getByteTimeDomainData(buf);
+    const n=analyser.fftSize;
+    if(!scopeBuf || scopeBuf.length!==n) scopeBuf=new Uint8Array(n);
+    const buf=scopeBuf; analyser.getByteTimeDomainData(buf);
     sctx.strokeStyle='#38ffb3'; sctx.lineWidth=2; sctx.shadowColor='#38ffb3'; sctx.shadowBlur=8;
     sctx.beginPath();
     for(let i=0;i<n;i++){ const x=i/(n-1)*w; const y=(1-(buf[i]/255))*h; i?sctx.lineTo(x,y):sctx.moveTo(x,y); }
     sctx.stroke(); sctx.shadowBlur=0;
   }
 
+  // ---------- input meter + clip light ----------
+  let meterBuf=null, peakHold=0, clipUntil=0;
+  function drawMeter(){
+    const w=meter.clientWidth, h=meter.clientHeight;
+    if(!w || !h) return;
+    mctx.clearRect(0,0,w,h);
+    let pk=0;
+    if(meterAnalyser){
+      const n=meterAnalyser.fftSize;
+      if(!meterBuf || meterBuf.length!==n) meterBuf=new Uint8Array(n);
+      meterAnalyser.getByteTimeDomainData(meterBuf);
+      for(let i=0;i<n;i++){ const a=Math.abs(meterBuf[i]-128)/128; if(a>pk) pk=a; }
+    }
+    const db = pk>1e-4 ? 20*Math.log10(pk) : -60;
+    const frac = clamp((db+60)/60, 0, 1);
+    peakHold = Math.max(frac, peakHold-0.012);
+    const grad=mctx.createLinearGradient(0,0,w,0);
+    grad.addColorStop(0,'#38ffb3'); grad.addColorStop(.72,'#ffd23f');
+    grad.addColorStop(.9,'#ff5a7a'); grad.addColorStop(1,'#ff2d55');
+    mctx.fillStyle=grad; mctx.fillRect(0,0,w*frac,h);
+    mctx.fillStyle='rgba(255,255,255,.85)'; mctx.fillRect(Math.max(0,w*peakHold-1),0,2,h);
+    if(pk>=0.995) clipUntil=performance.now()+1200;
+    clipEl.classList.toggle('on', performance.now()<clipUntil);
+  }
+
+  // ---------- waveform of the loaded file ----------
+  function buildPeaks(){
+    if(!audioBuffer){ wavePeaks=null; return; }
+    const W=600, ch=audioBuffer.getChannelData(0);
+    const step=Math.max(1,Math.floor(ch.length/W));
+    const p=new Float32Array(W);
+    for(let i=0;i<W;i++){
+      let m=0; const s=i*step, e=Math.min(ch.length,s+step);
+      for(let j=s;j<e;j++){ const a=Math.abs(ch[j]); if(a>m) m=a; }
+      p[i]=m;
+    }
+    wavePeaks=p;
+  }
+  function drawWave(){
+    const w=wave.clientWidth, h=wave.clientHeight;
+    if(!w || !h) return;
+    wctx.clearRect(0,0,w,h);
+    if(!wavePeaks) return;
+    const n=wavePeaks.length, mid=h/2;
+    wctx.fillStyle='rgba(56,255,179,.5)';
+    for(let x=0;x<w;x++){
+      const p=wavePeaks[Math.min(n-1, Math.floor(x/w*n))];
+      const bh=Math.max(1, p*mid*0.92);
+      wctx.fillRect(x, mid-bh, 1, bh*2);
+    }
+    if(audioBuffer){
+      const p=clamp(curPos()/audioBuffer.duration, 0, 1);
+      wctx.fillStyle='#ff4fd8';
+      wctx.fillRect(p*w-1, 0, 2, h);
+    }
+  }
+
   function drawLoop(){
     drawScope();
-    if(eqDirty || document.hasFocus()) drawEQ();
+    drawEQ();        // the live spectrum needs a redraw every frame
+    drawMeter();
+    drawWave();
     updateTransportUI();
     requestAnimationFrame(drawLoop);
   }
 
   // EQ pointer drag
-  let dragging=false;
+  let dragging=false, dragMoved=false, dragX=0, dragY=0;
   function eqPoint(ev){
     const r=eqc.getBoundingClientRect();
     const cx=(ev.touches?ev.touches[0].clientX:ev.clientX)-r.left;
@@ -525,38 +720,63 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
     if(!eq) return;
     eq.frequency.value=clamp(xToFreq(cx,r.width),FMIN,FMAX);
     eq.gain.value=yToGain(cy,r.height);
-    eqDirty=true;
   }
-  eqc.addEventListener('pointerdown',e=>{ dragging=true; eqc.setPointerCapture(e.pointerId); eqPoint(e); });
-  eqc.addEventListener('pointermove',e=>{ if(dragging){ e.preventDefault(); eqPoint(e);} },{passive:false});
-  eqc.addEventListener('pointerup',()=>dragging=false);
+  eqc.addEventListener('pointerdown',e=>{
+    dragging=true; dragMoved=false; dragX=e.clientX; dragY=e.clientY;
+    eqc.setPointerCapture(e.pointerId); eqPoint(e);
+  });
+  eqc.addEventListener('pointermove',e=>{
+    if(!dragging) return;
+    e.preventDefault();
+    if(Math.abs(e.clientX-dragX)>4 || Math.abs(e.clientY-dragY)>4) dragMoved=true;
+    eqPoint(e);
+  },{passive:false});
+  eqc.addEventListener('pointerup',()=>{ dragging=false; saveSoon(); });
   eqc.addEventListener('pointercancel',()=>dragging=false);
+  // arrow keys nudge the node while the canvas has focus
+  eqc.addEventListener('keydown',e=>{
+    if(!eq) return;
+    const fStep=e.shiftKey?1.01:1.08, gStep=e.shiftKey?0.2:1;
+    let used=true;
+    switch(e.key){
+      case 'ArrowLeft':  eq.frequency.value=clamp(eq.frequency.value/fStep,FMIN,FMAX); break;
+      case 'ArrowRight': eq.frequency.value=clamp(eq.frequency.value*fStep,FMIN,FMAX); break;
+      case 'ArrowUp':    eq.gain.value=clamp(eq.gain.value+gStep,-GMAX,GMAX); break;
+      case 'ArrowDown':  eq.gain.value=clamp(eq.gain.value-gStep,-GMAX,GMAX); break;
+      default: used=false;
+    }
+    if(used){ e.preventDefault(); e.stopPropagation(); saveSoon(); }
+  });
 
   // reset the EQ hump: flat gain, centered frequency, default Q
   function resetEQ(){
     if(eq){ eq.frequency.value=1200; eq.gain.value=0; eq.Q.value=1.2; }
     const q=$('qRng'); q.value=1.2; $('qNum').value=(1.2).toFixed(1);
-    eqDirty=true;
+    saveSoon();
   }
   $('eqReset').addEventListener('click',resetEQ);
-  // double-tap / double-click the screen to reset
+  // two quick taps reset the hump. A drag never counts as a tap.
   let lastTap=0;
-  eqc.addEventListener('pointerup',()=>{ const now=Date.now(); if(now-lastTap<300){ dragging=false; resetEQ(); } lastTap=now; });
-  eqc.addEventListener('dblclick',e=>{ e.preventDefault(); resetEQ(); });
+  eqc.addEventListener('pointerup',()=>{
+    const now=Date.now();
+    if(dragMoved){ lastTap=0; return; }
+    if(now-lastTap<300) resetEQ();
+    lastTap=now;
+  });
 
   // ---------- info tooltips ----------
   const INFO={
-    eq:['SPECTRAL NODE','This is a parametric EQ bell (peaking) filter — the "hump" that reshapes the whole spectrum. Drag the glowing node on screen: left/right sweeps the center FREQUENCY (30 Hz–18 kHz), up/down is BOOST or CUT (±18 dB). Double-tap or hit RESET HUMP to flatten it instantly.'],
+    eq:['SPECTRAL NODE','This is a parametric EQ bell (peaking) filter — the "hump" that reshapes the whole spectrum. The live spectrum runs behind it, so you can see what you are shaping. Drag the glowing node on screen: left/right sweeps the center FREQUENCY (30 Hz–18 kHz), up/down is BOOST or CUT (±18 dB). Tab to the screen and use the arrow keys for fine moves. Double-tap or hit RESET HUMP to flatten it instantly.'],
     q:['Q / WIDTH','Sets how wide or narrow the EQ hump is. Low Q = a broad, gentle bump affecting a large frequency range. High Q = a tight, surgical spike affecting a very narrow band. It sculpts the shape of the hump you drag above.'],
-    source:['SOURCE — BYOF','Bring your own file: drop an audio file (wav / mp3 / m4a / ogg) or tap to choose one. PLAY / pause, LOOP it, and scrub with the seek bar. LIVE MIC routes your microphone through the crusher in real time — no demo gear, by design.'],
-    crusher:['THE CRUSHER','The core lo-fi engine. Signal flows: DRIVE → the crusher (bit + sample-rate reduction) → TONE → DRY/WET blend → OUTPUT, with a soft-clip limiter on the very end so it can never blast your ears.'],
+    source:['SOURCE — BYOF','Bring your own file: drop an audio file (wav / mp3 / m4a / ogg) anywhere on the page, or tap the box to choose one. PLAY / pause, LOOP it, and scrub with the seek bar or the waveform. The meter shows the input level, and CLIP lights when the source hits full scale — turn the source down or ease off DRIVE. LIVE MIC routes your microphone through the crusher in real time — no demo gear, by design.'],
+    crusher:['THE CRUSHER','The core lo-fi engine. Signal flows: DRIVE → EQ → the crusher (bit + sample-rate reduction) → TONE → DRY/WET blend → OUTPUT, with a soft-clip saturator on the very end so it can never blast your ears.'],
     bits:['BIT DEPTH','Reduces the resolution of each sample. 16 bits is clean; as you drop toward 1 bit the audio gets progressively grittier and more quantized — that classic crunchy digital distortion. It is continuous, so you can dial in subtle or extreme amounts.'],
     sr:['SAMPLE RATE ↓','Decimation / downsampling. It throws away samples to lower the effective sample rate, adding aliasing and that harsh, ringing "old digital toy" character. 0% is untouched; higher values reduce the rate more aggressively.'],
     drive:['DRIVE (dB)','Pre-gain pushed into the crusher through a soft saturation stage. More drive means a hotter, grittier signal hitting the bit reduction, which makes the crushing dirtier and more aggressive.'],
     tone:['TONE (Hz)','A one-knob low-pass filter after the crusher. Lower it to roll off the harsh high-frequency aliasing and fizz that bit-crushing creates, warming and taming the sound. At 20 kHz it is effectively fully open.'],
-    mix:['DRY / WET','Equal-power blend between the untouched (dry) signal and the crushed (wet) signal. 100% is fully crushed; lower it to run the effect in parallel and keep some of the clean original underneath — great for subtle grit.'],
-    output:['OUTPUT (dB)','Final output level. Because crushing and drive can change loudness a lot, use this to match levels. A tanh soft-clip limiter sits after it, so pushing hot saturates gently instead of harshly clipping your headphones.'],
-    capture:['CAPTURE','RECORD taps the fully processed output and captures it. Hit STOP and a DOWNLOAD .WAV link appears — a real 16-bit stereo WAV of exactly what you heard, crushing and all.']
+    mix:['DRY / WET','Linear blend between the untouched (dry) signal and the crushed (wet) signal, so the level stays flat across the whole sweep. 100% is fully crushed; lower it to run the effect in parallel and keep some of the clean original underneath — great for subtle grit. B (or the BYPASS button) jumps straight to the clean signal for an instant A/B.'],
+    output:['OUTPUT (dB)','Final output level. Because crushing and drive can change loudness a lot, use this to match levels. A tanh soft-clip saturator sits after it: it rounds the peaks instead of clipping them, so pushing hot sounds warm, not broken.'],
+    capture:['CAPTURE','RECORD taps the fully processed output and captures it. Hit STOP and a DOWNLOAD .WAV link appears — a real 16-bit stereo WAV of exactly what you heard, crushing and all. A take stops by itself at 5 minutes.']
   };
   const modal=$('modal');
   function openInfo(key){ const d=INFO[key]; if(!d) return; $('mtitle').textContent=d[0]; $('mbody').textContent=d[1]; modal.classList.add('show'); }
@@ -564,25 +784,48 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   document.querySelectorAll('.info').forEach(b=>b.addEventListener('click',e=>{ e.preventDefault(); e.stopPropagation(); openInfo(b.dataset.info); }));
   $('mclose').addEventListener('click',closeInfo);
   modal.addEventListener('click',e=>{ if(e.target===modal) closeInfo(); });
-  document.addEventListener('keydown',e=>{ if(e.key==='Escape') closeInfo(); });
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){ closeInfo(); return; }
+    const t=e.target;
+    if(t && (t.tagName==='INPUT' || t.tagName==='TEXTAREA' || t.isContentEditable)) return;
+    if(modal.classList.contains('show')) return;
+    switch(e.code){
+      case 'Space':  e.preventDefault(); $('play').click(); break;
+      case 'KeyB':   setBypass(!bypassOn); break;
+      case 'KeyR':   $('rec').click(); break;
+      case 'KeyL':   $('loop').click(); break;
+      case 'KeyM':   $('mic').click(); break;
+      case 'KeyN':   randomize(); break;
+    }
+  });
 
   // ---------- file playback ----------
   let audioBuffer=null, srcNode=null, playing=false, loopOn=false, startOffset=0, startTime=0, micStream=null, micOn=false;
   const drop=$('drop'), fileInput=$('file');
   drop.addEventListener('click',()=>fileInput.click());
   ['dragover','dragenter'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('hot');}));
-  ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('hot');}));
-  drop.addEventListener('drop',e=>{ const f=e.dataTransfer.files[0]; if(f) loadFile(f); });
+  ['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();e.stopPropagation();drop.classList.remove('hot');}));
+  drop.addEventListener('drop',e=>{ const f=e.dataTransfer&&e.dataTransfer.files[0]; if(f) loadFile(f); });
   fileInput.addEventListener('change',()=>{ if(fileInput.files[0]) loadFile(fileInput.files[0]); });
+  // a drop anywhere on the page works too
+  window.addEventListener('dragover',e=>e.preventDefault());
+  window.addEventListener('drop',e=>{
+    e.preventDefault();
+    const f=e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0];
+    if(f) loadFile(f);
+  });
 
   async function loadFile(f){
+    if(!ctx){ $('fname').textContent='⚠ power the unit on first'; return; }
     $('fname').textContent='decoding… '+f.name;
     try{
       const buf=await f.arrayBuffer();
       audioBuffer=await ctx.decodeAudioData(buf);
       $('fname').textContent='◉ '+f.name+'  ('+fmtTime(audioBuffer.duration)+')';
       $('play').disabled=false; $('seek').disabled=false;
-      startOffset=0; if(playing) stopSrc(); updatePlayBtn();
+      if(playing) stopSrc();
+      playing=false; startOffset=0; startTime=ctx.currentTime;   // the deck is stopped
+      buildPeaks(); updatePlayBtn(); updateTransportUI();
       if(micOn) toggleMic();
     }catch(e){ $('fname').textContent='⚠ could not decode that file'; }
   }
@@ -632,17 +875,26 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
   let micSrc=null;
 
   // ---------- recording -> WAV ----------
-  let recording=false, recL=[], recR=[], recLen=0, recStart=0;
-  $('rec').addEventListener('click',()=>{
-    if(!recording){ recording=true; recL=[]; recR=[]; recLen=0; recStart=ctx.currentTime;
-      $('rec').classList.add('on'); $('rec').textContent='■ STOP'; $('dl').classList.add('hidden'); }
-    else { recording=false; $('rec').classList.remove('on'); $('rec').textContent='● RECORD'; finalizeWav(); }
-  });
+  let recording=false, recL=[], recR=[], recLen=0, recStart=0, MAXREC=48000*60*5;
+  function startRec(){
+    if(recording || !ctx) return;
+    recording=true; recL=[]; recR=[]; recLen=0; recStart=ctx.currentTime;
+    $('rec').classList.add('on'); $('rec').textContent='■ STOP';
+    $('dl').classList.add('hidden'); $('recTime').textContent='00:00';
+  }
+  function stopRec(){
+    if(!recording) return;
+    recording=false;
+    $('rec').classList.remove('on'); $('rec').textContent='● RECORD';
+    finalizeWav();
+  }
+  $('rec').addEventListener('click',()=>{ recording ? stopRec() : startRec(); });
   function finalizeWav(){
-    if(recLen===0) return;
+    if(recLen===0){ $('recTime').textContent='NO AUDIO'; return; }   // say so, do not fail silently
     const L=merge(recL,recLen), R=merge(recR,recLen);
     const blob=encodeWAV(L,R,ctx.sampleRate);
-    const url=URL.createObjectURL(blob);
+    if(lastRecUrl) URL.revokeObjectURL(lastRecUrl);                  // free the last take
+    const url=URL.createObjectURL(blob); lastRecUrl=url;
     const a=$('dl'); a.href=url; a.download='crushwave-'+Date.now()+'.wav'; a.classList.remove('hidden');
   }
   function merge(chunks,len){ const out=new Float32Array(len); let o=0; for(const c of chunks){ out.set(c,o); o+=c.length; } return out; }
@@ -659,10 +911,25 @@ registerProcessor('bitcrusher', BitCrusherProcessorMsg);
 
   // ---------- power on ----------
   power.addEventListener('click',async ()=>{
+    if(powered) return;
     power.classList.add('hidden');
-    await initAudio();
-    if(ctx.state==='suspended') await ctx.resume();
-    resize(); wireControls(); applyAllControls();
+    try{
+      await initAudio();
+      if(ctx.state==='suspended') await ctx.resume();
+      powered=true;
+      const s=readStore();
+      restoreStore(s);            // sliders first, so wiring picks the values up
+      resize(); wireControls(); applyAllControls();
+      restoreAfter(s);
+      updateTransportUI();
+    }catch(err){
+      powered=false;
+      if(ctx && ctx.close){ try{ ctx.close(); }catch(e){} }
+      ctx=null;
+      power.classList.remove('hidden');
+      power.querySelector('.sub').textContent='AUDIO ENGINE FAILED — TAP TO RETRY';
+      console.error('crushwave: audio start failed', err);
+    }
   });
 })();
 </script>
