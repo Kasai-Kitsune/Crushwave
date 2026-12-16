@@ -20,3 +20,4 @@ Runs on an AudioWorklet when available, with a ScriptProcessor fallback for olde
 ## Usage
 
 Open `crushwave.html` in a browser, or launch from here. Tap to power on (required for audio context autoplay rules).
+Android APK is available under releases. 
